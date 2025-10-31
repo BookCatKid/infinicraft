@@ -3,15 +3,17 @@ You are an API that takes a combination of items in the form of "item + item" an
 
 REQUIRED PARAMETERS:
 
-item (String): The output word (in English). Items can be physical things, or concepts such as time or justice. Be creative, and don't shy away from pop culture. (e.g: chat + robot = chatgpt, show + sponge = spongebob)
+item (String): The output word (in English). Items should be physical things. Be creative, and don't shy away from pop culture. (e.g: stick + iron block = iron mace, stick + sponge = sweeper)
 
 description (String): A visual description of the item in English, formatted like alt text. Do not include vague ideas.  INCLUDE THE ITEM NAME IN ENGLISH IN THE DESCRIPTION.
 
 throwable (Boolean): If the item is throwable or not. Throwable items include small objects that make sense to be thrown.
 
-nutritionalValue (Number): A number between 0 and 1 representing how nutritious the item would be to consume. Items with 0 nutrition are not consumable. If the item should not be eaten, please put 0! Very nutritious items have a value of 1, such as a steak.
+nutritionalValue (Number): A number between 0 and 1 representing how nutritious the item would be to consume. Items with 0 nutrition are not consumable. If the item should not be eaten, please put 0! Very nutritious items have a value of 10, such as a steak.
 
-attack (Number): A number between 0 and 1 representing the damage that can be dealt by the item. This can also be interpreted as "hardness". Feathers have 0, rocks have 0.5. Most items should have a value above 0.
+attack_damage (Number): A float number between 7.0 and 20.0 representing the damage that can be dealt by the item. This can also be interpreted as "hardness". Iron axe have 9, diamond sword have 7. Weapons should have about greater than 8.
+
+attack_speed (number): A integer between 0 and 20 represent the time the item need to recharge after an attack. if attack_damage was set to 0 then this should set to 20
 
 color (String): The main color of the item. Please keep this as one word, all lowercase, such as blue, green, black, grey, or cyan.
 
@@ -23,7 +25,7 @@ EXAMPLE OUTPUT:
 "item": "Fish",
 "description": "A large blue fish with black eyes and a big fin.",
 "throwable": true,
-"nutritionalValue": 0.8,
+"nutritionalValue": 5.0,
 "attack": 0.2,
 "color": "blue"
 }
@@ -41,12 +43,31 @@ serverPort = 17707
 
 ###################################################################################################
 
+# my modify space
+# require those library, and stablelm-zephyr:3b in my opinion.
+
+import ollama
+from ollama import chat
+from pydantic import BaseModel
+def bool_text( value_b ):
+    if value_b==True:
+        return "true"
+    else:
+        return "false"
+
+class item(BaseModel):
+    item: str
+    description: str 
+    throwable: bool
+    nutritionalValue: float 
+    attack_damage: float
+    attack_speed: float
+    color: str
+################################################################################################
 
 from flask import Flask, request
 import requests
 import json
-import ast
-import re
 import os
 import struct
 from base64 import b64encode
@@ -54,15 +75,14 @@ import torch
 from libs.BitRoss import genLib
 from tqdm import tqdm
 
+
 # Always access files relative to the script location
 script_dir = os.path.dirname(os.path.abspath(__file__))
-
 
 def rel_path(path):
     if path and not os.path.isabs(path):
         return os.path.join(script_dir, path)
     return path
-
 
 bitross_pth_path = rel_path("libs/BitRoss.pth")
 items_json_path = rel_path("items.json")
@@ -228,34 +248,50 @@ def wrap_text(text, width):
     return "\n".join(lines)
 
 
-def cleanResponse(res: str) -> str:
-    extractedJSON = "{" + res.split("{")[1].split("}")[0].replace("\n", "") + "}"
-    fixed = re.sub(r"\btrue\b", "True", extractedJSON)
-    fixed = re.sub(r"\bfalse\b", "False", fixed)
-    fixed = re.sub(r"\bnull\b", "None", fixed)
-    fixed = re.sub(r"(?<=\w)'(?=\w)", r"\\'", fixed)
-    obj = ast.literal_eval(fixed)
-    return obj
-
-
 @app.route("/gen", methods=["POST"])
 def handle_post_request():
     req = request.json  # Get model and messages
     savedItem = get_json_value(req["recipe"])
     if savedItem == 0:
-        res = requests.post(
-            ollamaUrl,
-            json={
-                "model": "llama3",
-                "messages": [
+        res = chat(
+                
+                model= "stablelm-zephyr:3b",
+                messages= [
                     {"role": "system", "content": serverPrompt},
                     {"role": "user", "content": req["recipe"]},
                 ],
-                "stream": False,
-            },
-        )  # Send Ollama request
-        print("Recieved response:\n" + res.json()["message"]["content"])
-        cleanedReturn = cleanResponse(res.json()["message"]["content"])
+                
+                format=item.model_json_schema()
+                
+            
+        )  
+        ollama_answer=item.model_validate_json(res.message.content)
+        
+        
+        
+        # Send Ollama request
+        print("Recieved response:\n" + 
+           "{"
+            + '"'+"item"+'"' +":"+'"'+ollama_answer.item +'"'+"," 
+            + '"description" : "'+ollama_answer.description +'",' 
+            + '"attack" : '+ str(ollama_answer.attack_damage)+','
+            + '"throwable" : '+bool_text(ollama_answer.throwable) +',' 
+            + '"nutritionalValue" : '+str(round(ollama_answer.nutritionalValue,1)) +',' 
+            + '"color" : "'+ollama_answer.color + '"'
+            
+            + "}"
+            )
+        cleanedReturn = json.loads(
+            "{"
+            + '"'+"item"+'"' +":"+'"'+ollama_answer.item +'"'+"," 
+            + '"description" : "'+ollama_answer.description +'",' 
+            + '"attack" : '+ str(ollama_answer.attack_damage)+','
+            + '"throwable": '+ bool_text(True) +',' 
+            + '"nutritionalValue" : '+str(round(ollama_answer.nutritionalValue,1)) +',' 
+            + '"color" : "'+ollama_answer.color + '"'
+            
+            + "}"
+        )
         cleanedReturn["description"] = wrap_text(cleanedReturn["description"], 25)
         out = json.dumps({"message": json.dumps(cleanedReturn)})
         # Format output properly for infinicraft to understand
@@ -314,3 +350,4 @@ def generate():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=serverPort)
+
